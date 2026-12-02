@@ -111,11 +111,11 @@ export default async function PricingPage() {
                 planId={plan.id}
                 hasVariantId={!!plan.lemonSqueezyVariantId}
                 label={
-                  !plan.lemonSqueezyVariantId
-                    ? t('pricing.comingSoon')
-                    : plan.id === "api"
+                  plan.id === "api"
                     ? t('pricing.contactSales')
-                    : t('pricing.startProTrial')
+                    : plan.lemonSqueezyVariantId
+                    ? t('pricing.startProTrial')
+                    : t('pricing.getStartedFree')
                 }
               />
             )}

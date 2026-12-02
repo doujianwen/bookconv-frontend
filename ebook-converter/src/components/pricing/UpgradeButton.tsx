@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 
 interface UpgradeButtonProps {
   planId: string;
@@ -10,9 +11,15 @@ interface UpgradeButtonProps {
 
 export default function UpgradeButton({ planId, hasVariantId, label }: UpgradeButtonProps) {
   const [loading, setLoading] = useState(false);
+  const router = useRouter();
 
   const handleUpgrade = async () => {
-    if (!hasVariantId || loading) return;
+    // No Lemon Squeezy variant configured -> route to the Alipay AI Pay checkout.
+    if (!hasVariantId) {
+      router.push(`/checkout?plan=${encodeURIComponent(planId)}`);
+      return;
+    }
+    if (loading) return;
     setLoading(true);
     try {
       // Resolve the logged-in user's email so the checkout can carry it through
@@ -60,10 +67,10 @@ export default function UpgradeButton({ planId, hasVariantId, label }: UpgradeBu
   return (
     <button
       onClick={handleUpgrade}
-      disabled={!hasVariantId || loading}
+      disabled={loading}
       className={"w-full rounded-lg px-4 py-3 text-sm font-semibold transition-colors" + (planId === "pro" ? " bg-blue-600 text-white hover:bg-blue-700 disabled:bg-gray-400" : " bg-gray-100 text-gray-900 hover:bg-gray-200 disabled:bg-gray-100")}
     >
-      {label}
+      {loading ? "Please wait…" : !hasVariantId ? (planId === "api" ? label : "Upgrade with Alipay") : label}
     </button>
   );
 }

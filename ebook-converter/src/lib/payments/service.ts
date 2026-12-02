@@ -18,6 +18,16 @@ export interface PlanConfig {
 // Do not promise priority, higher quotas or future exclusive access as live.
 export const PLANS: PlanConfig[] = [
   {
+    // Yields a CNY 0.01 live-verification payment (priceCents is CNY cents here).
+    id: 'verify',
+    lemonSqueezyVariantId: '',
+    name: 'Verify',
+    priceCents: 1,
+    currency: 'CNY',
+    interval: 'one_time',
+    features: ['线上支付验证专用（0.01 元）'],
+  },
+  {
     id: 'free',
     lemonSqueezyVariantId: '',
     name: 'Free',
