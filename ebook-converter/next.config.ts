@@ -9,6 +9,8 @@ const CORS_ORIGINS = (process.env.CORS_ORIGINS || APP_URL)
   .filter(Boolean);
 
 const config: NextConfig = {
+  // 自托管（香港服务器）构建时输出 standalone 产物；未设置该变量时（Vercel）行为完全不变
+  ...(process.env.BUILD_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   webpack: (config, { dev, isServer }) => {
     if (!dev && !isServer) {
       config.optimization.splitChunks = {
@@ -89,15 +91,28 @@ const config: NextConfig = {
     ]
   },
   async redirects() {
-    return [
+    const redirects = [
       { source: "/blog/epub-to-various-other", destination: "/blog/epub-converter", permanent: true },
       { source: "/blog/lord-of-the-rings-ebooks-multiple-devices", destination: "/blog/read-epub-on-any-device", permanent: true },
       { source: "/blog/twilight-ebooks-multiple-devices", destination: "/blog/read-epub-on-any-device", permanent: true },
       { source: "/blog/marvel-comics-ebooks-multiple-devices", destination: "/blog/read-epub-on-any-device", permanent: true },
       { source: "/es/guide/azw3-vs-mobi", destination: "/es/blog/azw3-vs-mobi", permanent: true },
       { source: "/converter/:slug", destination: "/convert/:slug", permanent: true },
-      { source: "/(.*)", has: [{ type: "header", key: "x-forwarded-proto", value: "http" }], destination: "https://www.bookconv.com/$1", permanent: true },
     ]
+
+    // 强制 HTTPS 仅在 Vercel 生效。
+    // 自托管时 nginx 传 X-Forwarded-Proto: $scheme（http），该规则会把每个请求
+    // 308 跳到 https，而证书尚未签发 ⇒ 重定向死锁。自托管由 nginx 负责 HTTPS 跳转。
+    if (process.env.VERCEL) {
+      redirects.push({
+        source: "/(.*)",
+        has: [{ type: "header" as const, key: "x-forwarded-proto", value: "http" }],
+        destination: "https://www.bookconv.com/$1",
+        permanent: true,
+      } as never)
+    }
+
+    return redirects
   },
   experimental: {
     // M12-3 静态化：next/root-params 提供根布局动态段参数（locale），

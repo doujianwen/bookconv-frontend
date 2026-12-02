@@ -19,6 +19,26 @@ function esPassThrough(request: NextRequest): NextResponse {
 
 const locales = ['en', 'es'];
 
+/**
+ * 自托管（香港服务器）适配：Next.js 的 middleware rewrite 由内部代理执行，
+ * 其协议取自 x-forwarded-proto。反向代理传入 https 时，内部会尝试用 TLS
+ * 连接回环地址 127.0.0.1:3000，导致 EPROTO 失败（自托管必现）。
+ * 设置 SELF_HOSTED_ORIGIN（如 http://127.0.0.1:3000）后强制回环走 http。
+ * Vercel 未设置该变量，行为完全不变。
+ */
+function withInternalOrigin(url: URL): URL {
+  const origin = process.env.SELF_HOSTED_ORIGIN;
+  if (!origin) return url;
+  try {
+    const target = new URL(origin);
+    url.protocol = target.protocol;
+    url.host = target.host;
+  } catch {
+    // 配置非法时保持原样，不影响请求
+  }
+  return url;
+}
+
 // 301 redirects for deduplicated conversion pages.
 // These slugs were removed from KEYWORDS (and thus sitemap/generateStaticParams)
 // to avoid keyword cannibalization. Middleware catches any runtime request
@@ -95,6 +115,13 @@ export async function middleware(request: NextRequest) {
   // Only process non-API routes for locale detection
   if (pathname.startsWith('/api/')) {
     return applySecurityHeaders(request);
+  }
+
+  // 自托管（standalone）适配：middleware rewrite 经回环 HTTP 执行时会再次
+  // 进入本中间件，导致 "/ → /en → 301 /" 死循环。内部重写携带该标记时直接放行。
+  // 标记只由本文件的 rewrite 分支设置；外部伪造仅等价于不带前缀访问，无安全影响。
+  if (request.headers.get('x-bookconv-internal-rewrite') === '1') {
+    return applySecurityHeaders(request, NextResponse.next());
   }
 
   // Locale-prefix strategy: 'as-needed'
@@ -200,10 +227,11 @@ export async function middleware(request: NextRequest) {
   // inherits the homepage hreflang from [locale]/layout.tsx (the browser URL
   // stays "/" — the rewrite is internal only).
   if (pathname === '/') {
-    const url = request.nextUrl.clone();
+    const url = withInternalOrigin(request.nextUrl.clone());
     url.pathname = '/en/';
     const englishHeaders = new Headers(request.headers);
     englishHeaders.set('x-bookconv-locale', 'en');
+    englishHeaders.set('x-bookconv-internal-rewrite', '1');
     const response = NextResponse.rewrite(url, { request: { headers: englishHeaders } });
     return applySecurityHeaders(request, response);
   }
@@ -211,10 +239,11 @@ export async function middleware(request: NextRequest) {
   // Other no-prefix paths (e.g., /convert/epub-to-pdf, /pricing, /blog/...)
   // → internally rewrite to /en/<path> so the [locale] route serves English,
   //   while the browser URL stays unprefixed (clean, SEO-friendly).
-  const url = request.nextUrl.clone();
+  const url = withInternalOrigin(request.nextUrl.clone());
   url.pathname = `/en${pathname}`;
   const englishHeaders = new Headers(request.headers);
   englishHeaders.set('x-bookconv-locale', 'en');
+  englishHeaders.set('x-bookconv-internal-rewrite', '1');
   const response = NextResponse.rewrite(url, { request: { headers: englishHeaders } });
   return applySecurityHeaders(request, response);
 }
