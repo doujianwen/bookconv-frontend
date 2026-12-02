@@ -11,7 +11,7 @@
 //   5. 订单存在，且回调金额与下单金额逐字一致
 //
 import { loadAlipayConfig } from "@/lib/payments/alipay";
-import { getOrder, markPaid } from "@/lib/payments/order-store";
+import { getOrder, markPaid, OrderPersistError } from "@/lib/payments/order-store";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { AlipaySdk } = require("alipay-sdk");
@@ -92,7 +92,21 @@ export async function POST(request: Request): Promise<Response> {
     return plain("failure", 400);
   }
 
-  const result = markPaid(outTradeNo, postData.trade_no || "", postData.buyer_id);
+  // 落盘失败必须回 failure：回 success 会让支付宝停止重推，
+  // 结果是「钱到了、单还是 created」，永久失去自动对账的机会。
+  let result: "ok" | "duplicate" | "not_found";
+  try {
+    result = markPaid(outTradeNo, postData.trade_no || "", postData.buyer_id);
+  } catch (err) {
+    if (err instanceof OrderPersistError) {
+      console.error("[alipay-notify] persist failed, asking Alipay to retry", {
+        outTradeNo,
+        error: err.message,
+      });
+      return plain("failure", 500);
+    }
+    throw err;
+  }
   if (result === "not_found") return plain("failure", 404);
 
   console.log("[alipay-notify] paid", {

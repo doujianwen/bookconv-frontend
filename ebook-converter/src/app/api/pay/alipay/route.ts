@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { getPlanById } from "@/lib/payments/service";
 import { loadAlipayConfig, getPublicOrigin } from "@/lib/payments/alipay";
-import { createOrder } from "@/lib/payments/order-store";
+import { createOrder, OrderPersistError } from "@/lib/payments/order-store";
 
 // Node.js SDK uses the CommonJS entry; require keeps compatibility with webpack/turbopack.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -11,19 +11,23 @@ const { AlipaySdk } = require("alipay-sdk");
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+type CashierResult = { url: string; sandbox: boolean } | { error: string; status: number };
+
 /** Build a signed Alipay page-pay URL (GET mode) from a plan id. */
-function buildCashierUrl(planId: string, requestOrigin: string): { url: string; sandbox: boolean } | { error: string } {
+function buildCashierUrl(planId: string, requestOrigin: string): CashierResult {
   const plan = getPlanById(planId);
-  if (!plan || plan.id === "free") return { error: "Invalid plan" };
+  if (!plan || plan.id === "free") return { error: "Invalid plan", status: 400 };
 
   // 支付宝侧只支持人民币。Pro/API 的 priceCents 单位是 USD，若放行会被按
   // 元收取（$5 收成 ¥5），属于真实少收。此处硬性拦截，只放行 CNY 套餐。
   if (plan.currency !== "CNY") {
-    return { error: "Alipay currently supports CNY plans only." };
+    return { error: "Alipay currently supports CNY plans only.", status: 400 };
   }
 
   const config = loadAlipayConfig();
-  if (!config) return { error: "Alipay is not configured yet. Please contact support." };
+  if (!config) {
+    return { error: "Alipay is not configured yet. Please contact support.", status: 503 };
+  }
 
   const alipaySdk = new AlipaySdk({
     appId: config.appId,
@@ -37,7 +41,8 @@ function buildCashierUrl(planId: string, requestOrigin: string): { url: string; 
   const outTradeNo = `BC${Date.now()}${randomUUID().slice(0, 8).toUpperCase()}`;
   const amount = (plan.priceCents / 100).toFixed(2);
 
-  // 先落单再签名：签名失败留下一条 created 记录无害，反之则回调无从对应。
+  // 先落单再签名，且落单失败必须抛出（见 order-store 的 OrderPersistError）。
+  // 带着空订单跳去收银台 = 用户付钱后回调只能 not_found，钱收了却没有凭据。
   createOrder({ outTradeNo, planId: plan.id, amount });
 
   const requestOptions: Record<string, unknown> = {
@@ -59,6 +64,21 @@ function buildCashierUrl(planId: string, requestOrigin: string): { url: string; 
 }
 
 /**
+ * 落单失败的唯一出口：宁可让用户看到"下单失败"，也不把他送去付款。
+ * 这是 P0-4（收钱不发货）的拦截点，不要在这里改成放行。
+ */
+function persistFailure(planId: string, err: unknown): NextResponse {
+  console.error("[alipay-pay] order not persisted, redirect aborted", {
+    planId,
+    error: err instanceof Error ? err.message : String(err),
+  });
+  return NextResponse.json(
+    { error: "无法创建订单，请稍后重试。" },
+    { status: 503, headers: { "cache-control": "no-store" } },
+  );
+}
+
+/**
  * GET /api/pay/alipay?plan=verify
  * 302-redirects to the Alipay cashier. Works with a plain HTML <form method="GET">
  * (no JavaScript required) — resilient when React hydration is unavailable.
@@ -66,24 +86,31 @@ function buildCashierUrl(planId: string, requestOrigin: string): { url: string; 
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const planId = url.searchParams.get("plan") || "";
-  const result = buildCashierUrl(planId, url.origin);
-  if ("error" in result) {
-    return NextResponse.json({ error: result.error }, { status: 400 });
+  try {
+    const result = buildCashierUrl(planId, url.origin);
+    if ("error" in result) {
+      return NextResponse.json({ error: result.error }, { status: result.status });
+    }
+    return NextResponse.redirect(result.url, 302);
+  } catch (err) {
+    if (err instanceof OrderPersistError) return persistFailure(planId, err);
+    throw err;
   }
-  return NextResponse.redirect(result.url, 302);
 }
 
 export async function POST(request: Request) {
+  let planId = "";
   try {
-    const { planId } = await request.json();
+    const body = await request.json();
+    planId = typeof body?.planId === "string" ? body.planId : "";
     const url = new URL(request.url);
     const result = buildCashierUrl(planId, url.origin);
     if ("error" in result) {
-      const status = result.error.includes("configured") ? 503 : 400;
-      return NextResponse.json({ error: result.error }, { status });
+      return NextResponse.json({ error: result.error }, { status: result.status });
     }
     return NextResponse.json({ url: result.url, sandbox: result.sandbox });
   } catch (err) {
+    if (err instanceof OrderPersistError) return persistFailure(planId, err);
     const msg = err instanceof Error ? err.message : String(err);
     return NextResponse.json({ error: "Failed to create payment: " + msg }, { status: 500 });
   }
