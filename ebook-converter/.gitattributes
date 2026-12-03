@@ -1,0 +1,13 @@
+# 换行符纪律（2026-12-03）
+#
+# 背景：仓库根 core.autocrlf=true，检出时 LF→CRLF。索引里存的是 LF 没错，
+# 但**工作区是 CRLF**，于是 scp 上传到 Linux 的 .sh 会带 \r：
+#   bash: ./deploy-selfhost.sh: /bin/bash^M: bad interpreter: No such file or directory
+# 2026-12-03 部署时靠手工 `sed -i "s/\r$//"` 兜过一次，兜底不应是常态。
+#
+# 处置：这些「要跨平台执行」的文件强制 eol=lf，工作区与索引保持一致，
+# scp / rsync 直传即正确，无需任何后处理。
+*.sh             text eol=lf
+scripts/*.mjs    text eol=lf
+scripts/**/*.mjs text eol=lf
+scripts/hooks/*  text eol=lf
