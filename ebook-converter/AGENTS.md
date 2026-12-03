@@ -139,7 +139,15 @@ sudo bash deploy-selfhost.sh --list
 
 两条通道**走同一份实现**（`scripts/deploy-local.sh`）：本机与 CI 不各写一套，避免漂移。
 CI 通道需要 Secret `BOOKCONV_SSH_KEY`（SSH 私钥全文），缺省时 workflow 在凭据检查步
-**明确失败**，不会「跳过部署却报成功」。
+**明确失败**，不会「跳过部署却报成功」。该 Secret 已于 2026-12-03 配置，并**实跑通过**
+（run 47032388803：BUILD_ID `i9oupayf9HYIVDpIXXiHn`，11 步全过，外部 18 个静态资源 200）。
+
+🔴 **CI 与本地环境差异：`known_hosts` 为空。** 任何 `ssh` / `scp` 调用都必须带
+`SSH_OPTS`（内含 `StrictHostKeyChecking=accept-new`）。2026-12-03 首次真实运行
+（run 47031662248）就栽在这里：`scp` 漏了该参数，报 `scp: Connection closed` 退出 255。
+本机跑得通只因为 `~/.ssh/known_hosts` 里早有记录 —— 典型「在我机器上是好的」。
+复现判据：同一把私钥 + 空 `UserKnownHostsFile`，不带参数 → exit 255，带 `accept-new` → exit 0。
+workflow 已加「SSH 连通性预检」步骤放在构建之前，让这类失败早于构建暴露。
 
 **为什么不做成 push 即上线**：仓库跑着支付链路，迁移前 Vercel Integration 的「push 即部署」
 曾造成构建失败静默（14 小时每次 push 都是死的）。部署动作与代码合入解耦，谁触发谁负责。
