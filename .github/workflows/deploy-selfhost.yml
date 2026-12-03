@@ -72,6 +72,18 @@ jobs:
           chmod 600 .deploy_key
           echo "凭据已就绪（未回显内容）"
 
+      # runner 是全新环境、没有 known_hosts，所以主机密钥策略必须显式给 accept-new。
+      # 2026-12-03 首次真实运行就栽在这里：scp 缺该参数时报「Connection closed」退出 255，
+      # 而构建已经跑完，白等数分钟。这里提前用一次只读命令验证，失败即停。
+      - name: SSH 连通性预检（fail-closed）
+        run: |
+          set -euo pipefail
+          if ! ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+                 -i .deploy_key "$BOOKCONV_SSH_USER@$BOOKCONV_SSH_HOST" 'echo SSH_OK; date -u'; then
+            echo "::error::SSH 无法连接 $BOOKCONV_SSH_USER@$BOOKCONV_SSH_HOST。请检查：①私钥是否正确（含首尾 BEGIN/END 行）；②该公钥是否在服务器 authorized_keys；③22 端口对 GitHub 出口 IP 是否放行。"
+            exit 1
+          fi
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:

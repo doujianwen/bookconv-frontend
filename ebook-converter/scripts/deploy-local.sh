@@ -117,7 +117,11 @@ if [ "$CHECK_ONLY" = "1" ]; then
 fi
 
 blue "4/6 上传并做服务器端预检"
-timeout 600 scp -q -i "$SSH_KEY" "$PKG" scripts/deploy-selfhost.sh "$SSH_USER@$SSH_HOST:/tmp/" \
+# 必须带 SSH_OPTS：CI runner 是全新环境、没有 known_hosts，
+# 缺 StrictHostKeyChecking=accept-new 时 scp 会以「scp: Connection closed」
+# 退出 255（2026-12-03 实测复现）。本机跑得通只是因为 known_hosts 里早有记录，
+# 属于「在我机器上是好的」这类缺陷，不要把这些参数当成可省略的装饰。
+timeout 600 scp -q "${SSH_OPTS[@]}" "$PKG" scripts/deploy-selfhost.sh "$SSH_USER@$SSH_HOST:/tmp/" \
   || die "上传失败"
 ok "上传完成"
 
