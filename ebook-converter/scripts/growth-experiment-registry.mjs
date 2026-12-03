@@ -13,7 +13,7 @@
 //   node scripts/growth-experiment-registry.mjs --self-test
 //   node scripts/growth-experiment-registry.mjs --validate
 //   node scripts/growth-experiment-registry.mjs --list
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 

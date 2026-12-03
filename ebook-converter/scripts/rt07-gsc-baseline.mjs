@@ -6,7 +6,6 @@ import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const ROOT = path.resolve(__dirname, '..', '..', '..', '..')
 const SA = JSON.parse(fs.readFileSync(path.join(__dirname, 'gsc-service-account.json'), 'utf8'))
 const SITE = process.env.GSC_SITE_URL || 'https://www.bookconv.com/'
 

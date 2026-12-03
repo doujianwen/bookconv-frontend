@@ -212,7 +212,8 @@ async function selfTest() {
     srv.close()
     const good = r.code === 0
     log(`[self-test] 完整产物 → code=${r.code} (期望 0) ${good ? 'OK' : 'BROKEN'}`)
-    good ? pass++ : fail++
+    if (good) pass += 1
+    else fail += 1
   }
 
   // 场景 B：静态资源全 404（真实事故形态）→ 期望 FAIL(1)
@@ -223,7 +224,8 @@ async function selfTest() {
     srv.close()
     const good = r.code === 1 && r.badRefs.length === 2
     log(`[self-test] static 全 404 → code=${r.code} badRefs=${r.badRefs.length} (期望 1/2) ${good ? 'OK' : 'BROKEN'}`)
-    good ? pass++ : fail++
+    if (good) pass += 1
+    else fail += 1
   }
 
   // 场景 C：不可达 → 期望 UNKNOWN(2)，不得报 FAIL 也不得报 PASS
@@ -231,7 +233,8 @@ async function selfTest() {
     const r = await verify('http://127.0.0.1:1', ['/'])
     const good = r.code === 2
     log(`[self-test] 端口不可达 → code=${r.code} (期望 2) ${good ? 'OK' : 'BROKEN'}`)
-    good ? pass++ : fail++
+    if (good) pass += 1
+    else fail += 1
   }
 
   log(`[self-test] 结果 ${pass} passed / ${fail} failed`)

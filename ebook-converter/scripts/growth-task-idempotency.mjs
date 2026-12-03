@@ -20,7 +20,7 @@
 //   node scripts/growth-task-idempotency.mjs --lock-acquire --run-key "M1-1@2026-11-17" --ttl-min 90
 //   node scripts/growth-task-idempotency.mjs --lock-release --run-key "M1-1@2026-11-17" --status success
 //   node scripts/growth-task-idempotency.mjs --lock-status
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 

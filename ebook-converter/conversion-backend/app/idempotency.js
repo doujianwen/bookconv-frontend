@@ -26,8 +26,6 @@
 // DESIGN: docs/tasks/bookconv-ceo-remediation-20261121-r2/00_round2_design.md
 
 import fs from "node:fs";
-import fsp from "node:fs/promises";
-import path from "node:path";
 import { createHash } from "node:crypto";
 
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24h

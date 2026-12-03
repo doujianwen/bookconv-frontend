@@ -35,7 +35,6 @@ import {
   createIdempotencyStore,
   createCompletedLedger,
   contentFingerprint,
-  bufferSha256,
   captureResult,
   writeReplay,
   writeCompletedReplay,
