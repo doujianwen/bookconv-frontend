@@ -1,0 +1,50 @@
+name: Verify live site (asset integrity)
+
+# 线上可用性只读校验。2026-12-03 由 vercel-deploy.yml 改写而来。
+#
+# 为什么必须改：
+#   旧版轮询 GitHub Deployments API，断言「本次 push 的 SHA 有 production
+#   部署且 creator = vercel[bot]」。12-02 迁到自托管后不再产生 Vercel
+#   deployment，这个断言永远无法成立 —— 要么超时，要么在 API 层面报错，
+#   属于「永久红」的典型，会训练人忽略 CI 结论。
+#
+# 为什么判据换成「静态资源完整性」：
+#   2026-12-02 事故中，所有页面 HTML 都返回 200，只有 1 个 CSS 与 13 个 JS
+#   全 404，站点退化成无样式纯文本。用「页面 200」做判据对这类故障完全无感。
+#   本 workflow 断言的是「HTML 引用的每一个 /_next/static/* 都必须 200 且非空」。
+#
+# 语义边界（别误读）：
+#   自托管部署是手动触发（见 deploy-selfhost.yml），push 不等于已上线。
+#   所以这里**只断言「当前线上是健康的」**，不断言「本次 SHA 已发布」。
+#   要验证某次发布，看 deploy-selfhost.yml 的运行结果。
+#
+# 退出码：0 全部通过 / 1 存在失败资源 / 2 无可达页面（不可判定）
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-live-assets:
+    name: Verify live asset integrity
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # 代表四类页面：首页 / 静态营销页 / 转换落地页 / 内容页
+      - name: Verify HTML-referenced static assets
+        run: |
+          node ebook-converter/scripts/verify-selfhost-static.mjs \
+            --base https://www.bookconv.com \
+            --pages "/,/pricing,/convert/epub-to-mobi,/blog"

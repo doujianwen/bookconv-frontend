@@ -129,3 +129,27 @@ sudo bash deploy-selfhost.sh --list
 脚本把三条经验固化为硬门禁：①包内必须含 `.next/static`（缺则 exit 4 拒绝部署）；
 ②切换前在 staging 做产物断言；③切换后跑 `verify-selfhost-static.mjs`，不通过即自动回滚。
 部署日志写入 `/var/log/bookconv-deploy.log`，历史版本保留 3 个。
+
+### 两条一键通道（2026-12-03）
+
+| 通道 | 触发 | 命令 |
+|---|---|---|
+| 本地 | 手动一条命令 | `npm run deploy`（复用最新包）/ `npm run deploy:build`（重新构建）/ `npm run deploy:check`（只预检） |
+| CI | GitHub Actions 手动 | Actions → **Deploy self-hosted (manual)** → Run workflow |
+
+两条通道**走同一份实现**（`scripts/deploy-local.sh`）：本机与 CI 不各写一套，避免漂移。
+CI 通道需要 Secret `BOOKCONV_SSH_KEY`（SSH 私钥全文），缺省时 workflow 在凭据检查步
+**明确失败**，不会「跳过部署却报成功」。
+
+**为什么不做成 push 即上线**：仓库跑着支付链路，迁移前 Vercel Integration 的「push 即部署」
+曾造成构建失败静默（14 小时每次 push 都是死的）。部署动作与代码合入解耦，谁触发谁负责。
+
+### 线上健康校验（CI）
+
+push `main` 后 `selfhost-verify.yml` 跑 `verify-selfhost-static.mjs`，断言当前线上
+HTML 引用的每一个 `/_next/static/*` 均可取回。**语义边界**：自托管部署是手动触发，
+push 不等于已上线，所以它只断言「线上现在是健康的」，不断言「本次 SHA 已发布」。
+
+`scripts/verify-production-deploy.mjs`（Vercel 时代产物）**已不挂任何 workflow**：
+它断言「本次 SHA 有 creator=vercel[bot] 的 production deployment」，迁移后恒不成立，
+继续挂载只会造成永久红灯。文件与其 mock harness 保留作历史参照，不要重新挂载。

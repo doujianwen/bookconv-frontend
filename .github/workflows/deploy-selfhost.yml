@@ -1,0 +1,126 @@
+name: Deploy self-hosted (manual)
+
+# 自托管生产部署通道（2026-12-02 迁移 Vercel → 43.129.176.38 之后新建）。
+#
+# 为什么是手动触发而不是 push 即上线：
+#   仓库跑着支付链路（订单落盘 / 支付宝回调），任何一次 push 自动上线等于让
+#   无关改动获得发布权。迁移前 Vercel Integration 是「push 即部署」，代价是
+#   构建失败静默（历史事故：14 小时每次 push 都是死的）。这里改为显式触发，
+#   部署动作与代码合入解耦，谁按谁负责。
+#
+# 为什么不在这里重写一套部署逻辑：
+#   直接调用 scripts/deploy-local.sh —— 本地与 CI 走完全相同的链路
+#   （预检 → 上传 → 原子切换 → 失败回滚 → 外部静态校验）。
+#   两套实现必然漂移，而漂移的那一套通常是没人跑的那一套。
+#
+# 必需 Secrets（Settings → Secrets and variables → Actions）：
+#   BOOKCONV_SSH_KEY   SSH 私钥全文（部署用，对应服务器 ubuntu 用户）
+# 可选 Secrets：
+#   BOOKCONV_SSH_HOST  默认 43.129.176.38
+#   BOOKCONV_SSH_USER  默认 ubuntu
+#
+# 缺 Secret 时本 workflow 会在「凭据检查」步骤明确失败，不会静默跳过。
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "要部署的 commit SHA / 分支（默认当前分支）"
+        required: false
+        default: ""
+      skip_build:
+        description: "跳过构建，复用仓库内已有 dist 包（仅用于验证通道，正常发布请留 false）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# 生产只能有一个部署在跑：并发排队而不是取消，取消可能停在「已停服」状态
+concurrency:
+  group: bookconv-production-deploy
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22"
+  BOOKCONV_SSH_HOST: ${{ secrets.BOOKCONV_SSH_HOST || '43.129.176.38' }}
+  BOOKCONV_SSH_USER: ${{ secrets.BOOKCONV_SSH_USER || 'ubuntu' }}
+  BOOKCONV_SSH_KEY: ${{ github.workspace }}/.deploy_key
+
+jobs:
+  deploy:
+    name: Build → deploy → verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 1
+
+      - name: 凭据检查（fail-closed）
+        env:
+          KEY: ${{ secrets.BOOKCONV_SSH_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::缺少 Secret BOOKCONV_SSH_KEY。请到 Settings → Secrets and variables → Actions 添加部署私钥后重试。"
+            echo "本 workflow 不会在缺少凭据时「跳过部署却报成功」。"
+            exit 1
+          fi
+          printf '%s\n' "$KEY" > .deploy_key
+          chmod 600 .deploy_key
+          echo "凭据已就绪（未回显内容）"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: ebook-converter/package-lock.json
+
+      - name: Install dependencies
+        run: cd ebook-converter && npm ci
+
+      - name: Type check
+        run: cd ebook-converter && npx tsc --noEmit
+
+      - name: Build (standalone)
+        if: ${{ !inputs.skip_build }}
+        env:
+          BUILD_STANDALONE: "1"
+        run: cd ebook-converter && npm run build
+
+      - name: Package (产物完整性断言 + 包内自检)
+        if: ${{ !inputs.skip_build }}
+        run: cd ebook-converter && bash scripts/build-standalone.sh --skip-build
+
+      - name: Deploy + verify
+        working-directory: ebook-converter
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.skip_build }}" = "true" ]; then
+            bash scripts/deploy-local.sh
+          else
+            PKG=$(ls -t dist/bookconv-standalone-*.tar.gz | head -1)
+            echo "部署包：$PKG"
+            bash scripts/deploy-local.sh --artifact "$PKG"
+          fi
+
+      - name: 摘要
+        if: always()
+        run: |
+          {
+            echo "### 部署结果"
+            echo ""
+            echo "- 触发 ref：\`${{ inputs.ref || github.ref }}\`"
+            echo "- SHA：\`${{ github.sha }}\`"
+            echo "- 目标主机：\`${{ env.BOOKCONV_SSH_HOST }}\`"
+            echo "- 结论：${{ job.status }}"
+            echo ""
+            echo "失败时先看服务器 \`/tmp/deploy.out\`（脚本会在失败时自动回滚到上一版本）。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 清理私钥
+        if: always()
+        run: rm -f .deploy_key
